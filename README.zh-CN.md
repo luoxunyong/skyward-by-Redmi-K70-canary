@@ -4,6 +4,8 @@
 
 [English](README.md) | 简体中文
 
+[正式版](https://github.com/luoxunyong/skyward-by-Redmi-K70)
+
 Skyward 是使用 Rust 编写的 recovery，从零开始编写。
 
 <p align="center">
