@@ -238,11 +238,6 @@ target/release/skyward-pack recovery \
   --out target/skyward-nezha.img
 ```
 
-Redmi K70 Canary images use `skyward-v<version>-YYYYMMDD-HHMMSS-canary.img`
-with a China Standard Time (UTC+8) timestamp. For a local Canary build, set
-`--out` to `"target/$(python3 scripts/canary-image-name.py)"`. The release ZIP
-keeps the device codename in its filename for online updates.
-
 Tests and lints run on the computer; what runs only on the phone is linted for it:
 
 ```sh
