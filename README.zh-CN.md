@@ -182,6 +182,11 @@ target/release/skyward-pack recovery \
   --out target/skyward-nezha.img
 ```
 
+Redmi K70 Canary 镜像使用北京时间（UTC+8）命名，格式为
+`skyward-v<版本>-YYYYMMDD-HHMMSS-canary.img`，例如 `skyward-v0.3.1-20270101-093005-canary.img`。
+本地打包 K70 Canary 时，可将 `--out` 设为 `"target/$(python3 scripts/canary-image-name.py)"`。
+ZIP 保留带机型代号的名称，供在线更新识别。
+
 测试和代码检查在电脑上运行；只在手机上运行的代码按照手机目标检查：
 
 ```sh
