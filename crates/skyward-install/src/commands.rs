@@ -10,6 +10,7 @@
 //! against libraries each phone's recovery carries in a version of its
 //! own, these need none of them.
 
+use skyward_vab::Slot;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 
@@ -38,10 +39,41 @@ fn command(name: &OsStr) -> Option<Command> {
     match name.to_str()? {
         "7za" => Some(sevenzip::run),
         "avbctl" => Some(avbctl::run),
+        "bootctl" => Some(bootctl),
         "resetprop" => Some(resetprop::run),
         "unzip" => Some(unzip::run),
         "zstd" => Some(zstandard::run),
         _ => None,
+    }
+}
+
+/// ROM scripts that install to a specific slot ask Android's boot control
+/// to select it after the writes finish.
+fn bootctl(args: &[OsString], io: &mut Io) -> i32 {
+    let slot = match args {
+        [command, slot] if command == "set-active-boot-slot" => match slot.to_str() {
+            Some("0") => Slot::A,
+            Some("1") => Slot::B,
+            _ => {
+                let _ = writeln!(io.errors, "bootctl: expected slot 0 or 1");
+                return 1;
+            }
+        },
+        _ => {
+            let _ = writeln!(io.errors, "usage: bootctl set-active-boot-slot <0|1>");
+            return 1;
+        }
+    };
+    #[cfg(target_os = "android")]
+    let result = skyward_vab::boot::set_next_slot(slot);
+    #[cfg(not(target_os = "android"))]
+    let result: anyhow::Result<()> = Err(anyhow::anyhow!("this host cannot select slot {}", slot.letter()));
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            let _ = writeln!(io.errors, "bootctl: {error:#}");
+            1
+        }
     }
 }
 

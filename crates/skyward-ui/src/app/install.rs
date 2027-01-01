@@ -130,6 +130,17 @@ pub struct Choice {
 }
 
 impl App {
+    /// Whether a manually chosen package is in the Dual boot install flow,
+    /// including while a picker or the install result is shown over it.
+    pub fn installing_second_system(&self) -> bool {
+        matches!(self.state.source, Source::File(_) | Source::Computer)
+            && self.stack.iter().rev().find_map(|(screen, _, _)| match screen {
+                Screen::InstallSecond => Some(true),
+                Screen::Install => Some(false),
+                _ => None,
+            }) == Some(true)
+    }
+
     /// The system asked for the package at `name` to be installed before
     /// the recovery started: the installing page opens over the home page,
     /// looking for it. `security` for a security update.

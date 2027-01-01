@@ -254,7 +254,7 @@ pub fn unmap_whole(whole: &Whole) -> Result<()> {
 #[derive(Debug, Default)]
 pub struct SlotMaps {
     made: Vec<String>,
-    opened: Vec<(String, Vec<dm::Target>)>,
+    opened: Vec<(String, (u32, u32), Vec<dm::Target>)>,
 }
 
 /// Map each of the slot's logical partitions writable and under its own
@@ -282,24 +282,32 @@ pub fn map_slot(slot: Slot) -> Result<SlotMaps> {
 /// Map partition `p` writable with `table`, or make the read-only mapping
 /// of it writable, keeping in `maps` what was done.
 fn map_writable(p: &Partition, table: Vec<dm::Target>, maps: &mut SlotMaps) -> Result<()> {
-    if dm::status(&p.name)?.is_none() {
-        dm::create(&p.name, &table, false)?;
-        maps.made.push(p.name.clone());
-    } else if dm::readonly(&p.name)? {
-        dm::reload(&p.name, &table, false)?;
-        maps.opened.push((p.name.clone(), table));
+    match dm::status(&p.name)? {
+        None => {
+            dm::create(&p.name, &table, false)?;
+            maps.made.push(p.name.clone());
+        }
+        Some(device) if dm::readonly(&p.name)? => {
+            dm::reload(&p.name, &table, false)?;
+            maps.opened.push((p.name.clone(), device, table));
+        }
+        Some(_) => {}
     }
     Ok(())
 }
 
-/// Undo [`map_slot`]: remove the mappings it made, and make those it made
-/// writable read-only again.
+/// Undo [`map_slot`]: remove devices it made that the script left mapped,
+/// and restore the original table only if that same device is still there.
 pub fn unmap_slot(maps: &SlotMaps) -> Result<()> {
     for name in &maps.made {
-        dm::remove(name)?;
+        if dm::status(name)?.is_some() {
+            dm::remove(name)?;
+        }
     }
-    for (name, table) in &maps.opened {
-        dm::reload(name, table, true)?;
+    for (name, device, table) in &maps.opened {
+        if dm::status(name)? == Some(*device) {
+            dm::reload(name, table, true)?;
+        }
     }
     Ok(())
 }
@@ -390,14 +398,24 @@ pub fn mounted_partitions(slot: Slot) -> Result<Vec<Mounted>> {
 }
 
 /// Take the slot's mounted partitions away before an update writes over
-/// them: unmount them and remove their device-mapper devices. A partition
-/// whose mount point is in `busy` still has files in use; it only leaves
-/// the tree, and those files and its device stay until let go. /metadata
-/// stays mounted for the update.
+/// them. A partition whose mount point is in `busy` still has files in use;
+/// with no update snapshot in flight, detach its mount and rename its
+/// mapping so the update can map that partition under its usual name.
+/// /metadata stays mounted for the update.
 pub fn release_partitions(slot: Slot, busy: &[PathBuf]) -> Result<()> {
+    let can_rename_busy = snapshot_state()? == SnapshotState::None;
     for m in mounted_partitions(slot)?.into_iter().rev() {
         if busy.contains(&m.mount_point) {
             mount::umount_detach_over(&m.mount_point)?;
+            if can_rename_busy {
+                let (_, minor) = dm::status(&m.partition)?.with_context(|| {
+                    format!("{} disappeared while its detached mount is still in use", m.partition)
+                })?;
+                let held = format!("skyward-held-{}-{minor}", m.partition);
+                dm::rename(&m.partition, &held).with_context(|| {
+                    format!("keep the detached {} mapping under {held}", m.partition)
+                })?;
+            }
         } else {
             mount::umount_over(&m.mount_point)?;
             snapshots::unmap_snapshot(&m.partition)?;

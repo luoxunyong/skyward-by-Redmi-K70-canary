@@ -431,6 +431,8 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64) -> Result<Done> {
     let package = package::identify(BufReader::with_capacity(1 << 16, file))?;
     let _ = kmsg(&format!("install: {}", describe(&package)));
     match package {
+        Package::System(contents) => install_system(ctx, &contents),
+        _ if ctx.options.second_system_only => Ok(Done::Decided(Outcome::Refused(Refusal::SecondSystemPackage))),
         Package::Update(update) => update_system(ctx, mount, &update),
         // The system asks for packages that install themselves, as Android's
         // own recovery takes nothing else; an image needs someone to say
@@ -438,7 +440,6 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64) -> Result<Done> {
         Package::Image(_) if matches!(ctx.origin, Origin::Asked { .. }) => Ok(Done::Decided(Outcome::Refused(Refusal::Image))),
         Package::Image(kind) => flash_image(ctx, kind, size),
         Package::Script => run_script(ctx, size),
-        Package::System(contents) => install_system(ctx, &contents),
         Package::Unknown => Ok(Done::Decided(Outcome::Refused(Refusal::Unknown))),
     }
 }

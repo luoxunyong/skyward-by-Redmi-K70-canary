@@ -141,11 +141,32 @@ const fn request(nr: u32) -> u32 {
 
 const DM_DEV_CREATE: u32 = request(3);
 const DM_DEV_REMOVE: u32 = request(4);
+const DM_DEV_RENAME: u32 = request(5);
 const DM_DEV_SUSPEND: u32 = request(6);
 const DM_DEV_STATUS: u32 = request(7);
 const DM_TABLE_LOAD: u32 = request(9);
 const DM_TABLE_STATUS: u32 = request(12);
 const DM_LIST_VERSIONS: u32 = request(13);
+
+/// The DM_DEV_RENAME argument: its header followed by the new name.
+fn rename_request(name: &str, new_name: &str) -> Result<Vec<u8>> {
+    ensure!(
+        !new_name.is_empty()
+            && new_name.len() < DM_NAME_LEN
+            && !new_name.contains(['\0', '/'])
+            && new_name != "."
+            && new_name != ".."
+            && new_name != "control",
+        "device-mapper name {new_name:?}"
+    );
+    let mut io = DmIoctl::new(name)?;
+    io.data_start = size_of::<DmIoctl>() as u32;
+    io.data_size = (size_of::<DmIoctl>() + new_name.len() + 1) as u32;
+    let mut buf = io.as_bytes().to_vec();
+    buf.extend_from_slice(new_name.as_bytes());
+    buf.push(0);
+    Ok(buf)
+}
 
 impl DmIoctl {
     fn new(name: &str) -> Result<DmIoctl> {
@@ -155,6 +176,15 @@ impl DmIoctl {
         io.data_size = size_of::<DmIoctl>() as u32;
         io.name[..name.len()].copy_from_slice(name.as_bytes());
         Ok(io)
+    }
+
+    fn set_uuid(&mut self, uuid: &str) -> Result<()> {
+        ensure!(
+            !uuid.is_empty() && uuid.len() < DM_UUID_LEN && uuid.is_ascii() && !uuid.contains('\0'),
+            "device-mapper UUID {uuid:?}"
+        );
+        self.uuid[..uuid.len()].copy_from_slice(uuid.as_bytes());
+        Ok(())
     }
 }
 
@@ -240,6 +270,8 @@ mod sys {
     use std::time::{Duration, Instant};
 
     const CONTROL: &str = "/dev/device-mapper";
+    const MAPPER_UUIDS: &str = "/dev/block/mapper/by-uuid";
+    const RANDOM_UUID: &str = "/proc/sys/kernel/random/uuid";
     /// How long ueventd gets to make the node of a new device.
     const NODE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -255,13 +287,15 @@ mod sys {
         Ok(())
     }
 
-    /// Create device `name` from `targets` and wait for ueventd to make its
-    /// node; returns /dev/block/dm-N. A device that fails to come up is
-    /// removed again.
+    /// Create device `name` from `targets` with a UUID and wait for ueventd
+    /// to make its node and UUID path; returns /dev/block/dm-N. A device
+    /// that fails to come up is removed again.
     pub fn create(name: &str, targets: &[Target], readonly: bool) -> Result<PathBuf> {
-        let (_, minor) = activate(name, targets, readonly)?;
+        let uuid = unique_uuid()?;
+        let (_, minor) = activate_device(name, targets, readonly, Some(&uuid))?;
         let node = PathBuf::from(format!("/dev/block/dm-{minor}"));
-        match wait_for(&node) {
+        let uuid_path = Path::new(MAPPER_UUIDS).join(&uuid);
+        match wait_for(&node).and_then(|()| wait_for(&uuid_path)) {
             Ok(()) => Ok(node),
             Err(e) => match remove(name) {
                 Ok(()) => Err(e),
@@ -274,8 +308,15 @@ mod sys {
     /// ueventd makes nodes: returns its (major, minor) for the caller to
     /// make its node by. A device that fails to come up is removed again.
     pub fn activate(name: &str, targets: &[Target], readonly: bool) -> Result<(u32, u32)> {
+        activate_device(name, targets, readonly, None)
+    }
+
+    fn activate_device(name: &str, targets: &[Target], readonly: bool, uuid: Option<&str>) -> Result<(u32, u32)> {
         let ctl = control()?;
         let mut io = DmIoctl::new(name)?;
+        if let Some(uuid) = uuid {
+            io.set_uuid(uuid)?;
+        }
         call(&ctl, DM_DEV_CREATE, io.as_mut_bytes()).with_context(|| format!("create device-mapper device {name}"))?;
         let dev = decode(io.dev);
         let up = (|| -> Result<()> {
@@ -293,9 +334,31 @@ mod sys {
         }
     }
 
+    fn unique_uuid() -> Result<String> {
+        let uuid = std::fs::read_to_string(RANDOM_UUID)
+            .with_context(|| format!("read a unique device-mapper UUID from {RANDOM_UUID}"))?;
+        let uuid = uuid.trim().to_string();
+        ensure!(
+            uuid.len() == 36
+                && uuid.bytes().enumerate().all(|(index, byte)| match index {
+                    8 | 13 | 18 | 23 => byte == b'-',
+                    _ => byte.is_ascii_hexdigit(),
+                }),
+            "{RANDOM_UUID} did not return a standard UUID: {uuid:?}"
+        );
+        Ok(uuid)
+    }
+
     pub fn remove(name: &str) -> Result<()> {
         let mut io = DmIoctl::new(name)?;
         call(&control()?, DM_DEV_REMOVE, io.as_mut_bytes()).with_context(|| format!("remove device-mapper device {name}"))
+    }
+
+    /// Rename a device-mapper device while leaving its live table in place.
+    pub fn rename(name: &str, new_name: &str) -> Result<()> {
+        let mut buf = rename_request(name, new_name)?;
+        call(&control()?, DM_DEV_RENAME, &mut buf).with_context(|| format!("rename device-mapper device {name} to {new_name}"))?;
+        Ok(())
     }
 
     /// Give device `name`, which may be in use, `targets` as its table,
@@ -421,6 +484,10 @@ mod sys {
         bail!("this host has no device-mapper to remove {name}")
     }
 
+    pub fn rename(name: &str, new_name: &str) -> Result<()> {
+        bail!("this host has no device-mapper to rename {name} to {new_name}")
+    }
+
     pub fn reload(name: &str, _targets: &[Target], _readonly: bool) -> Result<()> {
         bail!("this host has no device-mapper to reload {name}")
     }
@@ -434,7 +501,7 @@ mod sys {
     }
 }
 
-pub use sys::{activate, create, readonly, reload, remove, status, table, table_status, target_version};
+pub use sys::{activate, create, readonly, reload, remove, rename, status, table, table_status, target_version};
 
 #[cfg(test)]
 mod tests {
@@ -443,7 +510,30 @@ mod tests {
     #[test]
     fn request_codes_match_the_kernel_header() {
         assert_eq!(DM_DEV_CREATE, 0xc138_fd03);
+        assert_eq!(DM_DEV_RENAME, 0xc138_fd05);
         assert_eq!(DM_TABLE_LOAD, 0xc138_fd09);
+    }
+
+    #[test]
+    fn a_device_name_can_be_renamed_without_changing_its_table() {
+        let buf = rename_request("system_a", "skyward-held-system_a-2").unwrap();
+        let (io, new_name) = DmIoctl::read_from_prefix(&buf).unwrap();
+        assert_eq!(c_name(&io.name), "system_a");
+        assert_eq!(io.data_start as usize, size_of::<DmIoctl>());
+        assert_eq!(io.data_size as usize, buf.len());
+        assert_eq!(new_name, b"skyward-held-system_a-2\0");
+        assert!(rename_request("system_a", "bad/name").is_err());
+        assert!(rename_request("system_a", "control").is_err());
+    }
+
+    #[test]
+    fn a_device_mapper_uuid_is_stored_for_the_kernel_and_android_tools() {
+        let uuid = "e1c1b4cb-a2ef-487b-afa8-872d6031ead2";
+        let mut io = DmIoctl::new("system_a").unwrap();
+        io.set_uuid(uuid).unwrap();
+        assert_eq!(c_name(&io.uuid), uuid);
+        assert!(DmIoctl::new("system_a").unwrap().set_uuid("").is_err());
+        assert!(DmIoctl::new("system_a").unwrap().set_uuid("not ascii \u{2603}").is_err());
     }
 
     #[test]

@@ -1121,6 +1121,12 @@ pub fn refusal(l: Lang, r: &Refusal, codename: &str, source: Source, zone: usize
                 "The system asked for another system to be installed, which only goes in by hand on this phone.",
             ])
             .into(),
+        Refusal::SecondSystemPackage => tr!(
+            l,
+            "双系统只接受包含 system.toml、boot.img 和 rootfs.img 的第二系统 ZIP，请{give}对应的安装包。",
+            "雙系統只接受包含 system.toml、boot.img 和 rootfs.img 的第二系統 ZIP，請{give}對應的安裝檔。",
+            "Dual boot needs a second-system ZIP containing system.toml, boot.img and rootfs.img. {give} that package."
+        ),
         Refusal::DataClosed => l
             .pick([
                 "另一个系统将安装在 data 分区中，请先完成「解密」。",

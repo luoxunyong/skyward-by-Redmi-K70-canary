@@ -63,6 +63,12 @@ pub fn next_slot() -> Result<Slot> {
     control.active()
 }
 
+/// Set which slot the bootloader starts next, through the running boot control.
+pub fn set_next_slot(slot: Slot) -> Result<()> {
+    let (binder, hardware) = (Binder::open()?, Binder::hardware()?);
+    BootControl::open(&binder, &hardware)?.set_active(slot)
+}
+
 /// Call `method` of the newer kind with what `args` writes, and read what
 /// it answered with `answer`.
 fn newer<T>(control: &Handle, method: u32, args: impl FnOnce(&mut Parcel), answer: impl FnOnce(&mut Reader) -> Result<T>) -> Result<T> {

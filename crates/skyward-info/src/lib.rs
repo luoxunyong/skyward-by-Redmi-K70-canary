@@ -601,7 +601,7 @@ mod tests {
         assert_eq!(props.get("ro.build.display.id.show").map(String::as_str), Some("PYB110_17.0.1.201(CN01)"));
         let os = os::detect(|key| props.get(key).cloned()).unwrap();
         assert_eq!(os.name, "ColorOS");
-        assert_eq!(os.version.as_deref(), Some("PYB110_17.0.1.201(CN01)"));
+        assert_eq!(os.version.as_deref(), Some("17.0.1.201(CN01)"));
     }
 
     #[test]
@@ -629,6 +629,6 @@ mod tests {
         };
         let os = os::detect(|key| system.os_property(key)).unwrap();
         assert_eq!(os.name, "ColorOS");
-        assert_eq!(os.version.as_deref(), Some("PYB110_17.0.1.201(CN01)"));
+        assert_eq!(os.version.as_deref(), Some("17.0.1.201(CN01)"));
     }
 }

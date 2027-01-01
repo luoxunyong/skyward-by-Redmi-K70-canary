@@ -294,8 +294,10 @@ mod tests {
         app.set_systems(Ok(Overview { other: None, ..two_systems() }));
         assert_eq!(app.state.systems_work, None);
         assert!(app.frame(&f, &i).hits.iter().all(|h| h.action != Action::AskDelete), "nothing left to remove");
-        tap(&mut app, &f, &i, Action::Open(Screen::Install));
-        assert_eq!(app.screen(), Screen::Install, "the empty place opens the install page");
+        tap(&mut app, &f, &i, Action::Open(Screen::InstallSecond));
+        assert_eq!(app.screen(), Screen::InstallSecond, "the empty place opens the second-system installer");
+        assert_eq!(tap(&mut app, &f, &i, Action::Sideload), vec![Effect::Sideload]);
+        assert!(app.installing_second_system(), "the restriction follows the package from the computer");
     }
 
     #[test]

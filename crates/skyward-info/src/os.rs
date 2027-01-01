@@ -61,8 +61,8 @@ pub(crate) fn detect(get: impl Fn(&str) -> Option<String>) -> Option<Detected> {
     if first(&["ro.build.version.oplusrom", "ro.build.version.opporom", "ro.build.version.oplusrom.display"]).is_some()
         || property(&get, "ro.oplus.version.my_manifest").is_some()
     {
-        // Do not substitute the skin version (e.g. V17.0.0) for the
-        // build number shown in Settings (e.g. PYB110_17.0.1.201(CN01)).
+        // Do not substitute the skin version (e.g. V17.0.0) for the build
+        // label (e.g. PYB110_17.0.1.201(CN01)); coloros_version drops its model.
         let build_number = first(&[
             "ro.build.display.id.show",
             "persist.sys.oplus.ota_ver_display",
@@ -70,7 +70,7 @@ pub(crate) fn detect(get: impl Fn(&str) -> Option<String>) -> Option<Detected> {
             "ro.build.display.ota",
             "ro.build.version.ota",
         ]);
-        return found("ColorOS", build_number);
+        return found("ColorOS", build_number.map(|raw| coloros_version(&raw).to_string()));
     }
     if first(&["ro.flyme.published", "ro.meizu.setupwizard.flyme"]).is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1") {
         return found("FlymeOS", display);
@@ -166,6 +166,20 @@ fn numeric_version(value: &str) -> bool {
     value.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// ColorOS build labels can repeat the model code, as in
+/// `PMA110_PMA110_16.0.10.501(CN01)`. Keep the release and its region suffix.
+fn coloros_version(raw: &str) -> &str {
+    let mut version = raw;
+    while let Some((model, rest)) = version.split_once('_')
+        && model.bytes().any(|byte| byte.is_ascii_alphabetic())
+        && model.bytes().any(|byte| byte.is_ascii_digit())
+        && model.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
+        version = rest;
+    }
+    if version.as_bytes().first().is_some_and(u8::is_ascii_digit) { version } else { raw }
+}
+
 fn one_ui_version(raw: &str) -> Option<String> {
     if raw.contains('.') {
         return numeric_version(raw).then(|| raw.to_string());
@@ -203,7 +217,7 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(coloros.name, "ColorOS");
-        assert_eq!(coloros.version.as_deref(), Some("PYB110_17.0.1.201(CN01)"));
+        assert_eq!(coloros.version.as_deref(), Some("17.0.1.201(CN01)"));
 
         let flyme = detect(props(&[("ro.build.display.id", "Flyme OS 10.5.0.0A")])).unwrap();
         assert_eq!(flyme.name, "FlymeOS");
@@ -223,6 +237,18 @@ mod tests {
         let coloros = detect(props(&[("ro.build.version.oplusrom", "V17.0.0")]));
         assert_eq!(coloros, Some(Detected { name: "ColorOS", version: None }));
         assert_eq!(detect(props(&[("ro.build.display.id", "AP3A.240905.015")])), None);
+    }
+
+    #[test]
+    fn coloros_keeps_a_version_that_has_no_model_prefix() {
+        let coloros = detect(props(&[
+            ("ro.build.version.oplusrom", "V17.0.0"),
+            ("ro.build.display.id.show", "17.0.1.201(CN01)"),
+        ]))
+        .unwrap();
+        assert_eq!(coloros.version.as_deref(), Some("17.0.1.201(CN01)"));
+        assert_eq!(coloros_version("PMA110_PMA110_16.0.10.501(CN01)"), "16.0.10.501(CN01)");
+        assert_eq!(coloros_version("PMA110_unknown"), "PMA110_unknown");
     }
 
     #[test]

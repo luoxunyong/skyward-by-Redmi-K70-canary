@@ -91,6 +91,8 @@ pub enum Screen {
     /// Mounting and unmounting the slot's partitions.
     Mount,
     Install,
+    /// Choose how to send a second-system package from Dual boot.
+    InstallSecond,
     /// A place's folders and the files in them that can be installed, to
     /// choose one.
     Choose(Place),

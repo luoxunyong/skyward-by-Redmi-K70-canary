@@ -68,7 +68,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Reboot => reboot(cx),
         Screen::Wipe => wipe(cx),
         Screen::Mount => mount(cx),
-        Screen::Install => install(cx),
+        Screen::Install => install(cx, false),
+        Screen::InstallSecond => install(cx, true),
         Screen::Choose(place) => choose(cx, place),
         Screen::Installing => installing(cx),
         Screen::About => about(cx),
@@ -167,6 +168,11 @@ const HOUR_FORMAT: Text = ["24 小时制", "24 小時制", "24-hour time"];
 const REBOOT: Text = ["重启", "重新啟動", "Reboot"];
 const ABOUT: Text = ["关于本机", "關於手機", "About phone"];
 const CONTRIBUTORS: Text = ["贡献者", "貢獻者", "Contributors"];
+const TOOLS: Text = ["工具", "工具", "Tools"];
+const MODELS: Text = ["模型", "模型", "Models"];
+const CONTRIBUTOR_TOOLS: [&str; 3] = ["超级小爱", "OpenCode", "Zcode"];
+const CONTRIBUTOR_MODELS: [&str; 4] =
+    ["DeepSeek V4.1 flash 1019", "GLM-5.3-Flash", "GPT-6.2 Sol", "GPT-6.3 Astra"];
 const SPECS: Text = ["全部参数与信息", "全部規格與資訊", "All specs"];
 const LOGS: Text = ["导出日志", "匯出記錄", "Export logs"];
 const SCREEN_TIMEOUT: Text = ["息屏时间", "螢幕自動關閉", "Screen timeout"];
@@ -403,7 +409,6 @@ pub fn settings(cx: &Ctx) -> Frame {
     let debug = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(TERMINAL)).icon(SLATE, Icon::Terminal)]);
     out.extend(hits(&debug.rows, &[Action::Open(Screen::Terminal)]));
     y = widgets::section(&mut c, t, f, debug.bottom, l.pick(["关于", "關於", "About"]));
-    let installed_os = os_version_fact(l, cx.info);
     let mut rows = vec![Row::new(l.pick(ABOUT)).trail(Trail::Value(VERSION))];
     let mut opens = vec![Action::Open(Screen::About)];
     if s.offers(Screen::SkywardUpdate) {
@@ -413,9 +418,6 @@ pub fn settings(cx: &Ctx) -> Frame {
             None => row,
         });
         opens.push(Action::Open(Screen::SkywardUpdate));
-    }
-    if let Some((title, version)) = &installed_os {
-        rows.push(Row::new(title).subtitle(version).trail(Trail::None));
     }
     let about = widgets::list(&mut c, t, f, y, &rows);
     out.extend(hits(&about.rows, &opens));
@@ -644,12 +646,17 @@ fn contributors(cx: &Ctx) -> Frame {
         Row::new("Kirk Lin (@kirklin)")
             .subtitle(l.pick(["Skyward 原作者", "Skyward 原作者", "Original author of Skyward"]))
             .trail(Trail::None),
-        Row::new("luoxunyong")
+        Row::new("洛寻镛")
             .subtitle(l.pick(["Redmi K70 Canary 维护者", "Redmi K70 Canary 維護者", "Redmi K70 Canary maintainer"]))
             .trail(Trail::None),
     ];
     let y = widgets::list(&mut c, t, f, top, &rows).bottom;
-    let bottom = widgets::footnote(&mut c, t, f, y, "© 2026 Kirk Lin");
+    let y = widgets::section(&mut c, t, f, y, l.pick(TOOLS));
+    let tools: Vec<Row> = CONTRIBUTOR_TOOLS.iter().map(|name| Row::new(name).trail(Trail::None)).collect();
+    let y = widgets::list(&mut c, t, f, y, &tools).bottom;
+    let y = widgets::section(&mut c, t, f, y, l.pick(MODELS));
+    let models: Vec<Row> = CONTRIBUTOR_MODELS.iter().map(|name| Row::new(name).trail(Trail::None)).collect();
+    let bottom = widgets::list(&mut c, t, f, y, &models).bottom;
     Frame::new(t, fit(c, t, bottom), Vec::new(), l.pick(CONTRIBUTORS), top)
 }
 
@@ -910,23 +917,24 @@ pub fn reboot(cx: &Ctx) -> Frame {
     Frame::new(t, c, out, l.pick(REBOOT), top)
 }
 
-/// Installing, opened from the home page: the system on the phone now, and
-/// where a package can come from.
-pub fn install(cx: &Ctx) -> Frame {
+/// Where a package can come from, for the main installer or Dual boot.
+fn install(cx: &Ctx, second_system: bool) -> Frame {
     let (t, f, i, l) = (cx.t, cx.f, cx.info, cx.state.lang);
     let mut c = long_page(cx);
     let top = t.m.content_top;
     let mut facts = Vec::new();
-    if let Some(v) = &i.os_version {
-        facts.push((l.pick(["当前系统", "目前系統", "Current system"]), v.clone()));
-    }
-    if let Some(p) = &i.security_patch {
-        facts.push((l.pick(SECURITY_PATCH), fmt::patch(l, p)));
-    }
-    if let Some(s) = i.slot {
-        let (slot, other) = (s.letter(), s.other().letter());
-        let detail = tr!(l, "{slot}，系统更新将安装到槽位 {other}", "{slot}，系統更新將安裝到槽位 {other}", "{slot}, and a system update installs to slot {other}");
-        facts.push((l.pick(CURRENT_SLOT), detail));
+    if !second_system {
+        if let Some(v) = &i.os_version {
+            facts.push((l.pick(["当前系统", "目前系統", "Current system"]), v.clone()));
+        }
+        if let Some(p) = &i.security_patch {
+            facts.push((l.pick(SECURITY_PATCH), fmt::patch(l, p)));
+        }
+        if let Some(s) = i.slot {
+            let (slot, other) = (s.letter(), s.other().letter());
+            let detail = tr!(l, "{slot}，系统更新将安装到槽位 {other}", "{slot}，系統更新將安裝到槽位 {other}", "{slot}, and a system update installs to slot {other}");
+            facts.push((l.pick(CURRENT_SLOT), detail));
+        }
     }
     let ways = l.pick(["安装方式", "安裝方式", "Ways to install"]);
     let y = if facts.is_empty() {
@@ -945,7 +953,11 @@ pub fn install(cx: &Ctx) -> Frame {
     let data = &cx.state.data;
     let (storage, from_storage) = if data.storage_open() {
         (
-            ["选择内部存储中的更新包或镜像", "選擇內部儲存空間中的更新檔或映像檔", "Choose a package or image in internal storage"],
+            if second_system {
+                ["选择内部存储中的第二系统 ZIP", "選擇內部儲存空間中的第二系統 ZIP", "Choose a second-system ZIP in internal storage"]
+            } else {
+                ["选择内部存储中的更新包或镜像", "選擇內部儲存空間中的更新檔或映像檔", "Choose a package or image in internal storage"]
+            },
             Action::Open(Screen::Choose(Place::Storage)),
         )
     } else if *data == Data::Erased {
@@ -956,6 +968,7 @@ pub fn install(cx: &Ctx) -> Frame {
     // The drive's page waits for one to be plugged in, and says why one
     // that is cannot be read.
     let usb = match &cx.state.usb_drive {
+        Some(UsbDrive::Shown) if second_system => ["选择 U 盘中的第二系统 ZIP", "選擇 USB 隨身碟中的第二系統 ZIP", "Choose a second-system ZIP on the USB drive"],
         Some(UsbDrive::Shown) => ["选择 U 盘中的更新包或镜像", "選擇 USB 隨身碟中的更新檔或映像檔", "Choose a package or image on the USB drive"],
         Some(UsbDrive::Unreadable(_)) => USB_DRIVE_UNREADABLE,
         None => USB_DRIVE_WANTED,
@@ -967,6 +980,15 @@ pub fn install(cx: &Ctx) -> Frame {
     let methods = widgets::list(&mut c, t, f, y, &rows);
     let from_usb = Action::Open(Screen::Choose(Place::UsbDrive));
     let mut out = hits(&methods.rows[methods.rows.len() - 3..], &[from_storage, from_usb, Action::Sideload]);
+    if second_system {
+        let note = l.pick([
+            "请选择包含 system.toml、boot.img 和 rootfs.img 的第二系统 ZIP。第二系统安装在 data 分区中。",
+            "請選擇包含 system.toml、boot.img 和 rootfs.img 的第二系統 ZIP。第二系統安裝在 data 分割區中。",
+            "Choose a second-system ZIP containing system.toml, boot.img and rootfs.img. It installs into the data partition.",
+        ]);
+        let bottom = widgets::footnote(&mut c, t, f, methods.bottom, note);
+        return Frame::new(t, fit(c, t, bottom), out, l.pick(["安装第二系统", "安裝第二系統", "Install a second system"]), top);
+    }
     // A phone that can hold a second system installs one from here too.
     let what = l.pick(match cx.state.dual_boot {
         true => [
@@ -3675,9 +3697,19 @@ pub fn slot(cx: &Ctx) -> Frame {
     let slots = match &s.boot_slots {
         Some(Ok(slots)) => *slots,
         Some(Err(why)) => {
-            let list = widgets::list(&mut c, t, f, top, &[Row::new(l.pick(["无法读取启动槽位", "無法讀取啟動槽位", "Couldn't read the boot slots"])).trail(Trail::None)]);
-            widgets::footnote(&mut c, t, f, list.bottom, why);
-            return Frame::new(t, c, out, title, top);
+            let rows = [
+                Row::new(l.pick(CURRENT_SLOT)).trail(Trail::Value(current.letter())),
+                Row::new(l.pick(["下次启动", "下次啟動", "Next boot"])).trail(Trail::Value(l.pick(UNREADABLE))),
+            ];
+            let y = widgets::list(&mut c, t, f, top, &rows).bottom;
+            let y = widgets::footnote(&mut c, t, f, y, why);
+            let note = l.pick([
+                "可重启到 Bootloader，通过 Fastboot 读取槽位状态。",
+                "可重新啟動到 Bootloader，透過 Fastboot 讀取槽位狀態。",
+                "Reboot to the bootloader to read the slot status with Fastboot.",
+            ]);
+            let bottom = widgets::footnote(&mut c, t, f, y, note);
+            return Frame::new(t, fit(c, t, bottom), out, title, top);
         }
         None => return Frame::new(t, c, out, title, top),
     };
@@ -3795,7 +3827,7 @@ pub fn systems(cx: &Ctx) -> Frame {
     let shown = widgets::system_cards(&mut c, t, f, y, &[main, second]);
     let second_opens = match systems.other {
         Some(_) => Action::PickSystem(Who::Other),
-        None => Action::Open(Screen::Install),
+        None => Action::Open(Screen::InstallSecond),
     };
     out.extend(hits(&shown.rows, &[Action::PickSystem(Who::Installed), second_opens]));
     let mut y = shown.bottom + t.m.dp(12.0);
@@ -4077,7 +4109,7 @@ mod tests {
     use crate::app::BackupRefusal;
 
     #[test]
-    fn settings_name_the_version_for_the_installed_os() {
+    fn about_names_the_version_for_the_installed_os() {
         assert_eq!(os_version_title(Lang::Hans, Some("ColorOS")), "ColorOS版本");
         assert_eq!(os_version_title(Lang::Hans, Some("HyperOS")), "HyperOS 版本");
         assert_eq!(os_version_title(Lang::Hans, Some("FlymeOS")), "FlymeOS版本");

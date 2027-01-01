@@ -350,7 +350,7 @@ impl State {
         match screen {
             Screen::Wlan => self.wlan.is_some(),
             Screen::SkywardUpdate => self.wlan.is_some() && self.recovery_partitions,
-            Screen::Systems => self.dual_boot,
+            Screen::Systems | Screen::InstallSecond => self.dual_boot,
             _ => true,
         }
     }

@@ -68,6 +68,8 @@ pub struct Options {
     /// A zip with an install script runs only if it was signed with one of
     /// the keys the phone's updates are signed with.
     pub signed: bool,
+    /// The user asked to install beside the main system from Dual boot.
+    pub second_system_only: bool,
 }
 
 /// What the installer tells the screen, in the order it happens.
@@ -233,6 +235,8 @@ pub enum Refusal {
     /// A system to install beside the installed one, which only someone
     /// at the screen installs, not the system.
     SystemAsked,
+    /// The Dual boot installer only accepts second-system packages.
+    SecondSystemPackage,
     /// A system to install while the data partition, where its root goes,
     /// is not open.
     DataClosed,
