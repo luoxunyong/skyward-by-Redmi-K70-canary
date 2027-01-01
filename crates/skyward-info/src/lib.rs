@@ -224,12 +224,11 @@ impl SystemProps {
     fn installed(slot: Slot) -> Result<Self> {
         let mut parts = skyward_vab::mounted_partitions(slot)?;
         let props = read_installed_props(slot, &mut parts)?;
-        let manifest = oplus_manifest(slot, &parts);
-        let why = manifest.as_ref().err().map(|e| format!("{e:#}"));
+        let (manifest, error) = oplus_manifest(slot, &parts);
+        let why = error.map(|e| format!("{e:#}"));
         if MANIFEST_UNREAD.lock().expect("nothing panics while it is held").untold(why.as_deref()) {
             let _ = skyward_sys::kmsg(&format!("OPlus ROM properties could not be read: {}", why.unwrap_or_default()));
         }
-        let manifest = manifest.unwrap_or_default();
         Ok(Self::Installed { props, manifest })
     }
 
@@ -286,16 +285,27 @@ fn read_installed_props(slot: Slot, parts: &mut [skyward_vab::Mounted]) -> Resul
     Ok(props)
 }
 
-/// OPlus stores its displayed build ID in my_manifest. A port can ship
-/// that partition's contents inside the installed system partition.
-fn oplus_manifest(slot: Slot, parts: &[skyward_vab::Mounted]) -> Result<HashMap<String, String>> {
+/// A port can place OPlus's version files at the root of the system image,
+/// below system/, or on separate partitions. Prefer my_manifest over
+/// my_product and keep the properties from files we can read.
+fn oplus_manifest(slot: Slot, parts: &[skyward_vab::Mounted]) -> (HashMap<String, String>, Option<anyhow::Error>) {
     let mut props = HashMap::new();
-    for (partition, file) in [("my_product", "build.prop"), ("system", "my_manifest/build.prop"), ("my_manifest", "build.prop")] {
-        if let Some(part) = parts.iter().find(|m| m.partition.strip_suffix(slot.suffix()) == Some(partition)) {
-            load_props(&part.mount_point.join(file), &mut props)?;
+    let mut error = None;
+    for (partition, file) in [
+        ("system", "system/my_product/build.prop"),
+        ("system", "my_product/build.prop"),
+        ("my_product", "build.prop"),
+        ("system", "system/my_manifest/build.prop"),
+        ("system", "my_manifest/build.prop"),
+        ("my_manifest", "build.prop"),
+    ] {
+        if let Some(part) = parts.iter().find(|m| m.partition.strip_suffix(slot.suffix()) == Some(partition))
+            && let Err(e) = load_props(&part.mount_point.join(file), &mut props)
+        {
+            error.get_or_insert(e);
         }
     }
-    Ok(props)
+    (props, error)
 }
 
 /// Read an existing Android property file. Missing files are normal on
@@ -575,14 +585,50 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let manifest = root.path().join("my_manifest");
         fs::create_dir(&manifest).unwrap();
-        fs::write(manifest.join("build.prop"), "ro.build.display.id.show=PYB110_17.0.1.201(CN01)\n").unwrap();
+        fs::write(
+            manifest.join("build.prop"),
+            "ro.build.version.oplusrom=V17.0.0\nro.build.display.id.show=PYB110_17.0.1.201(CN01)\n",
+        )
+        .unwrap();
         let parts = [skyward_vab::Mounted {
             partition: "system_a".into(),
             device: "/dev/block/dm-2".into(),
             mount_point: root.path().into(),
             filesystem: "erofs".into(),
         }];
-        let props = oplus_manifest(Slot::A, &parts).unwrap();
+        let (props, error) = oplus_manifest(Slot::A, &parts);
+        assert!(error.is_none());
         assert_eq!(props.get("ro.build.display.id.show").map(String::as_str), Some("PYB110_17.0.1.201(CN01)"));
+        let os = os::detect(|key| props.get(key).cloned()).unwrap();
+        assert_eq!(os.name, "ColorOS");
+        assert_eq!(os.version.as_deref(), Some("PYB110_17.0.1.201(CN01)"));
+    }
+
+    #[test]
+    fn oplus_display_id_is_read_from_the_system_subdirectory_on_other_ports() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest = root.path().join("system/my_manifest");
+        fs::create_dir_all(&manifest).unwrap();
+        fs::write(
+            manifest.join("build.prop"),
+            "ro.build.version.oplusrom=V17.0.0\nro.build.display.id.show=PYB110_17.0.1.201(CN01)\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.path().join("my_product/build.prop")).unwrap();
+        let parts = [skyward_vab::Mounted {
+            partition: "system_b".into(),
+            device: "/dev/block/dm-2".into(),
+            mount_point: root.path().into(),
+            filesystem: "erofs".into(),
+        }];
+        let (manifest, error) = oplus_manifest(Slot::B, &parts);
+        assert!(error.is_some(), "an unreadable my_product/build.prop does not hide my_manifest");
+        let system = SystemProps::Installed {
+            props: HashMap::from([("ro.mi.os.version.incremental".into(), "OS4.0.2.0.XNKCNXM".into())]),
+            manifest,
+        };
+        let os = os::detect(|key| system.os_property(key)).unwrap();
+        assert_eq!(os.name, "ColorOS");
+        assert_eq!(os.version.as_deref(), Some("PYB110_17.0.1.201(CN01)"));
     }
 }

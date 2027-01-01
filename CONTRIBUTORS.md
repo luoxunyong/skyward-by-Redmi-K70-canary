@@ -1,5 +1,6 @@
 # Contributors
 
+- [Kirk Lin (@kirklin)](https://github.com/kirklin) — original author of [Skyward](https://github.com/kirklin/skyward).
 - [@luoxunyong](https://github.com/luoxunyong) — maintainer and contributor to the Redmi K70 Canary fork.
 
-The upstream Skyward copyright and license notices are preserved in `LICENSE` and in the in-app license page.
+Skyward © 2026 Kirk Lin. See [LICENSE](LICENSE) for the GNU General Public License terms.

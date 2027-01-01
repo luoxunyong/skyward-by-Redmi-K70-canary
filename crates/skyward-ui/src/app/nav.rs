@@ -345,6 +345,24 @@ mod tests {
     }
 
     #[test]
+    fn contributors_opens_from_its_own_row_above_the_device_model() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::About, W, H, PPD);
+        let action = Action::Open(Screen::Contributors);
+        let row = app.frame(&f, &i).hits.iter().find(|hit| hit.action == action).unwrap().rect;
+        let (x, y) = row.centre();
+        app.touch(Touch::Down(x, y + row.h), &f, 0);
+        app.touch(Touch::Up, &f, 0);
+        assert_eq!(app.screen(), Screen::About, "the model row is still read-only");
+
+        tap(&mut app, &f, &i, action);
+        assert_eq!(app.screen(), Screen::Contributors);
+        assert_eq!(app.frame(&f, &i).title, "贡献者");
+        tap_back(&mut app, &f, &i, 0);
+        assert_eq!(app.screen(), Screen::About);
+    }
+
+    #[test]
     fn the_back_control_stays_put_while_the_page_scrolls() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);

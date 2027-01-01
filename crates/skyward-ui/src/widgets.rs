@@ -2207,24 +2207,10 @@ pub fn wordmark(t: &Theme, f: &Fonts, text: &str, cap_top: f32, px: f32) -> Spri
 
 /// The version line centred under the About wordmark.
 pub fn version_line(t: &Theme, f: &Fonts, text: &str) -> Sprite {
-    hero_line(t, f, text, 0.0)
-}
-
-/// How far below the version, in dp, the author's line stands.
-const AUTHOR_BELOW_DP: f32 = 19.0;
-
-/// Who made the recovery, a line under the version in its type.
-pub fn author_line(t: &Theme, f: &Fonts, text: &str) -> Sprite {
-    hero_line(t, f, text, t.m.dp(AUTHOR_BELOW_DP))
-}
-
-/// A line centred under the About wordmark in the version's type, `below`
-/// the version's place.
-fn hero_line(t: &Theme, f: &Fonts, text: &str, below: f32) -> Sprite {
     let m = &t.m;
     let px = m.dp(13.3);
     let w = Canvas::new(0, 0).text_width(&f.body, text, px);
-    let base = m.dp(296.3) + f.body.cap(px) + below;
+    let base = m.dp(296.3) + f.body.cap(px);
     let (left, top) = ((m.w as f32 - w) / 2.0 - m.dp(2.0), base - px * 1.2);
     Sprite::capture(left, top, (w + m.dp(4.0)).ceil() as u32, (px * 1.6).ceil() as u32, |c, dx, dy| {
         c.text(&f.body, text, (m.w as f32 - w) / 2.0 + dx, base + dy, px, Rgba::rgb(0, 0, 0), None);

@@ -98,6 +98,7 @@ pub enum Screen {
     /// or which is a file chosen in a place, and how it went.
     Installing,
     About,
+    Contributors,
     Specs,
     /// How long the screen stays on with nothing touched.
     ScreenOff,

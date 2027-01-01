@@ -6,6 +6,9 @@
 
 Skyward 是使用 Rust 编写的 recovery，从零开始编写。
 
+本仓库是 [Kirk Lin 开发的 Skyward](https://github.com/kirklin/skyward) 的 Redmi K70
+Canary 分支。原作者和维护者见[贡献者名单](CONTRIBUTORS.md)。
+
 <p align="center">
   <img src="assets/home.png" width="30%" alt="首页">
   <img src="assets/settings-dark.png" width="30%" alt="深色模式下的设置">

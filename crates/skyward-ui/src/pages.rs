@@ -72,6 +72,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Choose(place) => choose(cx, place),
         Screen::Installing => installing(cx),
         Screen::About => about(cx),
+        Screen::Contributors => contributors(cx),
         Screen::Specs => specs(cx),
         Screen::ScreenOff => screen_off(cx),
         Screen::Search => search(cx),
@@ -165,6 +166,7 @@ const SETTINGS: Text = ["设置", "設定", "Settings"];
 const HOUR_FORMAT: Text = ["24 小时制", "24 小時制", "24-hour time"];
 const REBOOT: Text = ["重启", "重新啟動", "Reboot"];
 const ABOUT: Text = ["关于本机", "關於手機", "About phone"];
+const CONTRIBUTORS: Text = ["贡献者", "貢獻者", "Contributors"];
 const SPECS: Text = ["全部参数与信息", "全部規格與資訊", "All specs"];
 const LOGS: Text = ["导出日志", "匯出記錄", "Export logs"];
 const SCREEN_TIMEOUT: Text = ["息屏时间", "螢幕自動關閉", "Screen timeout"];
@@ -528,13 +530,10 @@ pub fn mount(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, bottom), out, l.pick(["挂载", "掛載", "Mount"]), top)
 }
 
-/// The maintainer of the Redmi K70 Canary fork, shown under its version.
-const AUTHOR: &str = "luoxunyong";
-
 /// About this device, modelled on the stock「我的设备」: the wordmark, the
-/// version and its author over a moving colour field, and the summary,
-/// hardware and link cards scrolling over it. Only the cards are drawn
-/// here; the canvas is clear wherever the field shows.
+/// version over a moving colour field, and the summary, hardware and link
+/// cards scrolling over it. Only the cards are drawn here; the canvas is
+/// clear wherever the field shows.
 pub fn about(cx: &Ctx) -> Frame {
     let (t, f) = (cx.t, cx.f);
     let m = &t.m;
@@ -547,7 +546,6 @@ pub fn about(cx: &Ctx) -> Frame {
     let art = HeroArt {
         wordmark: widgets::wordmark(t, f, "Skyward", m.dp(233.7), m.dp(37.8)),
         version: widgets::version_line(t, f, VERSION),
-        author: widgets::author_line(t, f, AUTHOR),
         runs: canvas.runs(),
     };
     Frame { header: false, hero: Some(art), ..Frame::new(t, canvas, out, cx.state.lang.pick(ABOUT), summary_top) }
@@ -607,6 +605,7 @@ fn about_cards(cx: &Ctx, c: &mut Canvas) -> (Vec<Hit>, f32, f32) {
 
     let storage = fmt::storage_used(&i.storage).unwrap_or_else(|| fmt::capacity(i.storage.total));
     let mut facts = vec![
+        Fact { title: l.pick(CONTRIBUTORS), value: String::new(), link: true },
         Fact { title: l.pick(MODEL), value: i.model.clone(), link: false },
         Fact { title: l.pick(["存储空间", "儲存空間", "Storage"]), value: storage, link: true },
     ];
@@ -617,7 +616,8 @@ fn about_cards(cx: &Ctx, c: &mut Canvas) -> (Vec<Hit>, f32, f32) {
         facts.push(Fact { title: l.pick(ANDROID_VERSION), value: r.clone(), link: false });
     }
     let summary = widgets::facts(c, t, f, m.dp(490.7), &facts, &tone);
-    out.push(Hit { rect: summary.rows[1], action: Action::Open(Screen::Specs) });
+    out.push(Hit { rect: summary.rows[0], action: Action::Open(Screen::Contributors) });
+    out.push(Hit { rect: summary.rows[2], action: Action::Open(Screen::Specs) });
 
     let processor = soc(l, i).map_or_else(|| fmt::cpu(l, &i.cpu), str::to_string);
     let mut specs = vec![(l.pick(PROCESSOR), processor), (l.pick(RAM), fmt::ram(i.ram_kib))];
@@ -634,6 +634,23 @@ fn about_cards(cx: &Ctx, c: &mut Canvas) -> (Vec<Hit>, f32, f32) {
     let links = widgets::list_toned(c, t, f, y + m.card_gap, &[Row::new(l.pick(SPECS)), Row::new(l.pick(LOGS))], &tone);
     out.extend(hits(&links.rows, &[Action::Open(Screen::Specs), Action::Open(Screen::Logs)]));
     (out, summary.rows[0].y, links.bottom)
+}
+
+fn contributors(cx: &Ctx) -> Frame {
+    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let rows = [
+        Row::new("Kirk Lin (@kirklin)")
+            .subtitle(l.pick(["Skyward 原作者", "Skyward 原作者", "Original author of Skyward"]))
+            .trail(Trail::None),
+        Row::new("luoxunyong")
+            .subtitle(l.pick(["Redmi K70 Canary 维护者", "Redmi K70 Canary 維護者", "Redmi K70 Canary maintainer"]))
+            .trail(Trail::None),
+    ];
+    let y = widgets::list(&mut c, t, f, top, &rows).bottom;
+    let bottom = widgets::footnote(&mut c, t, f, y, "© 2026 Kirk Lin");
+    Frame::new(t, fit(c, t, bottom), Vec::new(), l.pick(CONTRIBUTORS), top)
 }
 
 /// Every reading the recovery has, modelled on the stock「全部参数与信息」.

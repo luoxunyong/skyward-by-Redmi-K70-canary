@@ -8,6 +8,9 @@ English | [简体中文](README.zh-CN.md)
 
 Skyward is a recovery written in Rust, from scratch.
 
+This is the Redmi K70 Canary fork of [Skyward by Kirk Lin](https://github.com/kirklin/skyward).
+See [Contributors](CONTRIBUTORS.md) for credits.
+
 <p align="center">
   <img src="assets/home.png" width="30%" alt="Home">
   <img src="assets/settings-dark.png" width="30%" alt="Settings in dark mode">
