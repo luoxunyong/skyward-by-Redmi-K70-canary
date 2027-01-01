@@ -11,6 +11,8 @@ use std::path::Path;
 use std::str::FromStr;
 use std::sync::Mutex;
 
+mod os;
+
 /// Version of this build, shown on the About page.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -37,11 +39,13 @@ pub struct DeviceInfo {
     pub panel: Option<(u32, u32)>,
     /// Marketed screen diagonal in inches.
     pub screen: Option<f32>,
+    /// The configured build identifier used for update comparisons.
     pub os_version: Option<String>,
-    /// The name the installed system goes by, as HyperOS or ColorOS, from
-    /// the property its maker writes it in; none where it writes none, as
-    /// stock Android does, and the pages then name the version alone.
+    /// The name the installed system goes by, as HyperOS or ColorOS.
     pub os_name: Option<String>,
+    /// The vendor system version meant for display. This is separate from
+    /// `os_version`, whose full build value is used when checking updates.
+    pub os_display_version: Option<String>,
     pub android: Option<String>,
     /// The locale the installed system is built to start in, such as
     /// `zh-CN`.
@@ -157,6 +161,11 @@ pub fn collect_with(cfg: &DeviceConfig, battery: Option<Battery>) -> Result<Devi
         Some(other) => bail!("androidboot.vbmeta.device_state {other:?}"),
     };
     let system = SystemProps::current()?;
+    let os_version = system.get(&cfg.device.os_version_prop);
+    let (os_name, os_display_version) = match os::detect(|key| system.os_property(key)) {
+        Some(os) => (Some(os.name.to_string()), os.version),
+        None => (None, system.get("ro.build.display.id")),
+    };
     Ok(DeviceInfo {
         // The system names the exact edition; the configured model covers a
         // system whose partitions are not mounted.
@@ -167,8 +176,9 @@ pub fn collect_with(cfg: &DeviceConfig, battery: Option<Battery>) -> Result<Devi
         ram_kib: mem_total(&read("/proc/meminfo")?)?,
         panel: (d.width > 0 && d.height > 0).then_some((d.width, d.height)),
         screen: d.diagonal,
-        os_version: system.get(&cfg.device.os_version_prop),
-        os_name: os_name(&system),
+        os_version,
+        os_name,
+        os_display_version,
         android: system.get("ro.build.version.release"),
         locale: system.get("ro.product.locale"),
         security_patch: system.get("ro.build.version.security_patch").map(|s| s.parse()).transpose()?,
@@ -181,35 +191,19 @@ pub fn collect_with(cfg: &DeviceConfig, battery: Option<Battery>) -> Result<Devi
     })
 }
 
-/// The name the installed system goes by, from the property its maker
-/// writes it in: HyperOS, MIUI, ColorOS and their like. None where the
-/// system writes none of them, whose version the pages then name alone.
-fn os_name(system: &SystemProps) -> Option<String> {
-    const NAMES: [(&str, &str); 8] = [
-        ("ro.mi.os.version.name", "HyperOS"),
-        ("ro.miui.ui.version.name", "MIUI"),
-        ("ro.build.version.opporom", "ColorOS"),
-        ("ro.build.version.oplusrom", "ColorOS"),
-        ("ro.vivo.os.version", "OriginOS"),
-        ("ro.build.version.harmony", "HarmonyOS"),
-        ("ro.build.version.emui", "EMUI"),
-        ("ro.build.version.realmeui", "realme UI"),
-    ];
-    NAMES.iter().find(|(prop, _)| system.get(prop).is_some()).map(|(_, name)| (*name).to_string())
-}
-
 /// Build properties of the system the About page describes.
 enum SystemProps {
     /// Android is running and keeps them in its property area.
     Running,
     /// Recovery is running; they come from the build.prop files of the
     /// installed system's mounted partitions, none when nothing is mounted.
-    Installed(HashMap<String, String>),
+    Installed { props: HashMap<String, String>, manifest: HashMap<String, String> },
 }
 
 /// Why the installed system's properties could last not be read, as the
 /// log was told: the details are collected again and again.
 static PROPS_UNREAD: Mutex<ToldOnce> = Mutex::new(ToldOnce::new());
+static MANIFEST_UNREAD: Mutex<ToldOnce> = Mutex::new(ToldOnce::new());
 
 impl SystemProps {
     /// A recovery has to come up whatever state the installed system's
@@ -219,22 +213,40 @@ impl SystemProps {
         if !skyward_config::ramdisk::in_recovery() {
             return Ok(SystemProps::Running);
         }
-        let read = match skyward_vab::current_slot()? {
-            Some(slot) => installed_props(slot),
-            None => Ok(HashMap::new()),
-        };
+        let read = skyward_vab::current_slot()?.map(Self::installed).transpose();
         let why = read.as_ref().err().map(|e| format!("{e:#}"));
         if PROPS_UNREAD.lock().expect("nothing panics while it is held").untold(why.as_deref()) {
             skyward_sys::kmsg(&format!("the installed system's properties could not be read, and the phone's details go without them: {}", why.unwrap_or_default()))?;
         }
-        Ok(SystemProps::Installed(read.unwrap_or_default()))
+        Ok(read.ok().flatten().unwrap_or_else(|| Self::Installed { props: HashMap::new(), manifest: HashMap::new() }))
+    }
+
+    fn installed(slot: Slot) -> Result<Self> {
+        let mut parts = skyward_vab::mounted_partitions(slot)?;
+        let props = read_installed_props(slot, &mut parts)?;
+        let manifest = oplus_manifest(slot, &parts);
+        let why = manifest.as_ref().err().map(|e| format!("{e:#}"));
+        if MANIFEST_UNREAD.lock().expect("nothing panics while it is held").untold(why.as_deref()) {
+            let _ = skyward_sys::kmsg(&format!("OPlus ROM properties could not be read: {}", why.unwrap_or_default()));
+        }
+        let manifest = manifest.unwrap_or_default();
+        Ok(Self::Installed { props, manifest })
     }
 
     fn get(&self, name: &str) -> Option<String> {
         match self {
             SystemProps::Running => prop(name),
-            SystemProps::Installed(props) => props.get(name).cloned(),
+            SystemProps::Installed { props, .. } => props.get(name).cloned(),
         }
+    }
+
+    fn os_property(&self, name: &str) -> Option<String> {
+        if let Self::Installed { manifest, .. } = self
+            && let Some(value) = manifest.get(name).filter(|v| !v.trim().is_empty() && !v.trim().eq_ignore_ascii_case("unknown"))
+        {
+            return Some(value.clone());
+        }
+        self.get(name)
     }
 }
 
@@ -252,30 +264,50 @@ const BOOT_PROPS: &str = "ro.boot.";
 /// after them, as Xiaomi's odm imports what each hardware version sets; so
 /// they come first here too, the same in a recovery as in the system.
 pub fn installed_props(slot: Slot) -> Result<HashMap<String, String>> {
+    read_installed_props(slot, &mut skyward_vab::mounted_partitions(slot)?)
+}
+
+fn read_installed_props(slot: Slot, parts: &mut [skyward_vab::Mounted]) -> Result<HashMap<String, String>> {
     let base = |m: &skyward_vab::Mounted| -> String {
         m.partition.strip_suffix(slot.suffix()).expect("mounted partitions carry the slot suffix").to_string()
     };
-    let mut parts = skyward_vab::mounted_partitions(slot)?;
     parts.sort_by_key(|m| PROP_ORDER.iter().position(|b| *b == base(m)).unwrap_or(PROP_ORDER.len()));
     let mut props: HashMap<String, String> = skyward_sys::props(BOOT_PROPS).into_iter().collect();
-    for m in &parts {
+    for m in parts {
         let files: &[&str] = match base(m).as_str() {
             "system" => &["system/build.prop"],
             "vendor" => &["default.prop", "build.prop"],
             _ => &["etc/build.prop"],
         };
         for f in files {
-            let path = m.mount_point.join(f);
-            match fs::metadata(&path) {
-                Err(e) if e.kind() == ErrorKind::NotFound => continue,
-                Err(e) => return Err(e).with_context(|| format!("stat {}", path.display())),
-                Ok(_) => {}
-            }
-            rsproperties::load_properties_from_file(&path, None, "u:r:init:s0", &mut props)
-                .with_context(|| format!("read {}", path.display()))?;
+            load_props(&m.mount_point.join(f), &mut props)?;
         }
     }
     Ok(props)
+}
+
+/// OPlus stores its displayed build ID in my_manifest. A port can ship
+/// that partition's contents inside the installed system partition.
+fn oplus_manifest(slot: Slot, parts: &[skyward_vab::Mounted]) -> Result<HashMap<String, String>> {
+    let mut props = HashMap::new();
+    for (partition, file) in [("my_product", "build.prop"), ("system", "my_manifest/build.prop"), ("my_manifest", "build.prop")] {
+        if let Some(part) = parts.iter().find(|m| m.partition.strip_suffix(slot.suffix()) == Some(partition)) {
+            load_props(&part.mount_point.join(file), &mut props)?;
+        }
+    }
+    Ok(props)
+}
+
+/// Read an existing Android property file. Missing files are normal on
+/// partitions whose layouts do not include them.
+fn load_props(path: &Path, props: &mut HashMap<String, String>) -> Result<()> {
+    match fs::metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("stat {}", path.display())),
+        Ok(_) => {}
+    }
+    rsproperties::load_properties_from_file(path, None, "u:r:init:s0", props)
+        .with_context(|| format!("read {}", path.display()))
 }
 
 fn read(path: impl AsRef<Path>) -> Result<String> {
@@ -536,5 +568,21 @@ mod tests {
         assert!(!said_online(Err(Error::from(ErrorKind::WouldBlock))).unwrap(), "Qualcomm's USB-C connector early in a boot");
         assert!(!said_online(Err(Error::from(ErrorKind::NotFound))).unwrap(), "a supply without the file");
         assert!(said_online(Err(Error::from(ErrorKind::PermissionDenied))).is_err(), "anything else is an error");
+    }
+
+    #[test]
+    fn oplus_display_id_is_read_from_its_manifest_build_prop() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest = root.path().join("my_manifest");
+        fs::create_dir(&manifest).unwrap();
+        fs::write(manifest.join("build.prop"), "ro.build.display.id.show=PYB110_17.0.1.201(CN01)\n").unwrap();
+        let parts = [skyward_vab::Mounted {
+            partition: "system_a".into(),
+            device: "/dev/block/dm-2".into(),
+            mount_point: root.path().into(),
+            filesystem: "erofs".into(),
+        }];
+        let props = oplus_manifest(Slot::A, &parts).unwrap();
+        assert_eq!(props.get("ro.build.display.id.show").map(String::as_str), Some("PYB110_17.0.1.201(CN01)"));
     }
 }

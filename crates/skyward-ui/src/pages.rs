@@ -226,10 +226,10 @@ pub fn home(cx: &Ctx) -> Frame {
     let fold = Fold { bar, hint: l.pick(SEARCH_HINT), span: cards_top - bar.y };
     out.push(Hit { rect: bar, action: Action::Open(Screen::Search) });
 
-    let named = match (&i.os_name, &i.os_version) {
+    let named = match (&i.os_name, displayed_os_version(i)) {
         (Some(name), Some(version)) => Some(format!("{name} {version}")),
         (Some(name), None) => Some(name.clone()),
-        (None, Some(version)) => Some(version.clone()),
+        (None, Some(version)) => Some(version.to_string()),
         (None, None) => None,
     };
     let sub = match named {
@@ -401,6 +401,7 @@ pub fn settings(cx: &Ctx) -> Frame {
     let debug = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(TERMINAL)).icon(SLATE, Icon::Terminal)]);
     out.extend(hits(&debug.rows, &[Action::Open(Screen::Terminal)]));
     y = widgets::section(&mut c, t, f, debug.bottom, l.pick(["关于", "關於", "About"]));
+    let installed_os = os_version_fact(l, cx.info);
     let mut rows = vec![Row::new(l.pick(ABOUT)).trail(Trail::Value(VERSION))];
     let mut opens = vec![Action::Open(Screen::About)];
     if s.offers(Screen::SkywardUpdate) {
@@ -410,6 +411,9 @@ pub fn settings(cx: &Ctx) -> Frame {
             None => row,
         });
         opens.push(Action::Open(Screen::SkywardUpdate));
+    }
+    if let Some((title, version)) = &installed_os {
+        rows.push(Row::new(title).subtitle(version).trail(Trail::None));
     }
     let about = widgets::list(&mut c, t, f, y, &rows);
     out.extend(hits(&about.rows, &opens));
@@ -560,6 +564,32 @@ const ANDROID_VERSION: Text = ["Android 版本", "Android 版本", "Android vers
 const CURRENT_SLOT: Text = ["当前槽位", "目前槽位", "Current slot"];
 const DATA_PART: Text = ["data 分区", "data 分割區", "data partition"];
 
+fn displayed_os_version(i: &DeviceInfo) -> Option<&str> {
+    if let Some(version) = &i.os_display_version {
+        Some(version)
+    } else if i.os_name.is_none() {
+        i.os_version.as_deref().filter(|version| !version.trim().is_empty() && !version.eq_ignore_ascii_case("unknown"))
+    } else {
+        None
+    }
+}
+
+fn os_version_fact(l: Lang, i: &DeviceInfo) -> Option<(String, &str)> {
+    let name = i.os_name.as_deref();
+    let version = displayed_os_version(i).or_else(|| name.map(|_| l.pick(UNREADABLE)))?;
+    Some((os_version_title(l, name), version))
+}
+
+fn os_version_title(l: Lang, name: Option<&str>) -> String {
+    match name {
+        Some("ColorOS") => l.pick(["ColorOS版本", "ColorOS版本", "ColorOS version"]).to_string(),
+        Some("HyperOS") => l.pick(["HyperOS 版本", "HyperOS 版本", "HyperOS version"]).to_string(),
+        Some("FlymeOS") => l.pick(["FlymeOS版本", "FlymeOS版本", "FlymeOS version"]).to_string(),
+        Some(name) => format!("{name} {}", l.pick(["版本", "版本", "version"])),
+        None => l.pick(OS_VERSION).to_string(),
+    }
+}
+
 /// The phone's processor by its marketing name in `l`, from the phone's
 /// settings, or else by its cores.
 fn soc(l: Lang, i: &DeviceInfo) -> Option<&str> {
@@ -573,14 +603,15 @@ fn about_cards(cx: &Ctx, c: &mut Canvas) -> (Vec<Hit>, f32, f32) {
     let m = &t.m;
     let tone = Tone::hero(t);
     let mut out = Vec::new();
+    let installed_os = os_version_fact(l, i);
 
     let storage = fmt::storage_used(&i.storage).unwrap_or_else(|| fmt::capacity(i.storage.total));
     let mut facts = vec![
         Fact { title: l.pick(MODEL), value: i.model.clone(), link: false },
         Fact { title: l.pick(["存储空间", "儲存空間", "Storage"]), value: storage, link: true },
     ];
-    if let Some(v) = &i.os_version {
-        facts.push(Fact { title: l.pick(OS_VERSION), value: v.clone(), link: false });
+    if let Some((title, version)) = &installed_os {
+        facts.push(Fact { title, value: (*version).to_string(), link: false });
     }
     if let Some(r) = &i.android {
         facts.push(Fact { title: l.pick(ANDROID_VERSION), value: r.clone(), link: false });
@@ -634,8 +665,8 @@ pub fn specs(cx: &Ctx) -> Frame {
     grid.push(Spec { icon: Outline::Tag, label: l.pick(["设备代号", "裝置代號", "Codename"]), value: i.codename.clone() });
     let mut y = widgets::spec_grid(&mut c, t, f, top, &grid);
 
-    if let Some(v) = &i.os_version {
-        y = widgets::info_card(&mut c, t, f, y + gap, &[(l.pick(OS_VERSION), v.clone())]);
+    if let Some((title, version)) = os_version_fact(l, i) {
+        y = widgets::info_card(&mut c, t, f, y + gap, &[(&title, version.to_string())]);
     }
     if let Some(r) = &i.android {
         y = widgets::info_card(&mut c, t, f, y + gap, &[(l.pick(ANDROID_VERSION), fmt::android(l, r, i.security_patch.as_ref()))]);
@@ -4027,6 +4058,15 @@ pub fn unhandled(cx: &Ctx) -> Frame {
 mod tests {
     use super::*;
     use crate::app::BackupRefusal;
+
+    #[test]
+    fn settings_name_the_version_for_the_installed_os() {
+        assert_eq!(os_version_title(Lang::Hans, Some("ColorOS")), "ColorOS版本");
+        assert_eq!(os_version_title(Lang::Hans, Some("HyperOS")), "HyperOS 版本");
+        assert_eq!(os_version_title(Lang::Hans, Some("FlymeOS")), "FlymeOS版本");
+        assert_eq!(os_version_title(Lang::Hans, Some("iOS")), "iOS 版本");
+        assert_eq!(os_version_title(Lang::Hans, None), "OS 版本");
+    }
 
     fn job(restore: bool, checks: bool) -> BackupJob {
         let plan = vec![("boot".into(), 200), ("system".into(), 800)];

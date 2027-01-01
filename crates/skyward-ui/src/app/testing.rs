@@ -24,6 +24,8 @@ pub(super) fn info() -> DeviceInfo {
         panel: Some((W, H)),
         screen: Some(6.73),
         os_version: None,
+        os_name: None,
+        os_display_version: None,
         android: None,
         locale: None,
         security_patch: None,
