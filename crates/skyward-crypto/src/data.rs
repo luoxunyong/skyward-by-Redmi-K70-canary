@@ -92,17 +92,30 @@ fn open(service: &KeyMint) -> Result<Opened> {
 }
 
 /// Map the data partition decrypted, under the key the phone keeps for it,
-/// and give its table's entries, the first the one the key is found by,
-/// and the device the filesystem is read and written through.
+/// and give its table's entries, the one that describes whole-device
+/// encryption, and the device the filesystem is read and written through.
 fn map(service: &KeyMint) -> Result<(Vec<Entry>, PathBuf)> {
     let entries = skyward_block::fstab::read(MOUNT)?;
-    let entry = entries.first().with_context(|| format!("the phone's own table says nothing about {MOUNT}"))?;
-    let encryption = Encryption::of(entry)?;
+    let (entry, encryption) = encryption_entry(&entries)?;
     let device = skyward_block::fstab::device(entry)?;
     let key = storage_key(service, entry, &encryption)?;
     let sectors = skyward_block::size_bytes(&device)? / 512;
     let mapped = dm::create(MAPPED, &[target(&device, sectors, &key, &encryption)], false)?;
     Ok((entries, mapped))
+}
+
+/// Filesystem alternatives may describe the same encrypted data partition,
+/// and an older MIFS entry can precede the f2fs entry that carries the
+/// whole-device encryption flags.
+fn encryption_entry(entries: &[Entry]) -> Result<(&Entry, Encryption)> {
+    let entry = entries
+        .iter()
+        .find(|entry| entry.extra("metadata_encryption").is_some())
+        .or_else(|| entries.first())
+        .with_context(|| format!("the phone's own table says nothing about {MOUNT}"))?;
+    let encryption =
+        Encryption::of(entry).with_context(|| format!("read {}'s {} encryption entry", MOUNT, entry.filesystem))?;
+    Ok((entry, encryption))
 }
 
 /// Map the data partition decrypted without mounting it, for its
@@ -525,4 +538,33 @@ fn secret_note(user: u32, synthetic_password: &[u8]) -> Result<Note> {
         Ok(token) => Note { token: Some(token), refused: None },
         Err(e) => Note { token: None, refused: Some(format!("{e:#}")) },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_device_encryption_is_found_after_an_unencrypted_filesystem_alternative() {
+        let entries = skyward_block::fstab::entries(
+            "/dev/block/by-name/userdata /data mifs noatime latemount,wait,check,formattable\n\
+             /dev/block/by-name/userdata /data f2fs noatime latemount,wait,fileencryption=aes-256-xts:aes-256-cts:v2+wrappedkey_v0,keydirectory=/metadata/vold/metadata_encryption,metadata_encryption=aes-256-xts:wrappedkey_v0\n",
+        );
+
+        let (entry, encryption) = encryption_entry(&entries).unwrap();
+
+        assert_eq!(entry.filesystem, "f2fs");
+        assert_eq!(
+            crate::encryption::key_dir(entry).unwrap(),
+            Path::new("/metadata/vold/metadata_encryption/key")
+        );
+        assert_eq!(encryption, Encryption { cipher: "aes-xts-plain64".into(), wrapped: true });
+    }
+
+    #[test]
+    fn a_data_table_without_an_encrypted_entry_keeps_the_reason() {
+        let entries = skyward_block::fstab::entries("/dev/block/by-name/userdata /data mifs noatime latemount,wait\n");
+
+        assert!(encryption_entry(&entries).unwrap_err().to_string().contains("not encrypted whole"));
+    }
 }
