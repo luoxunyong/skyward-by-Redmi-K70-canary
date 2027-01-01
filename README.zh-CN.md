@@ -4,8 +4,6 @@
 
 [English](README.md) | 简体中文
 
-[正式版](https://github.com/luoxunyong/skyward-by-Redmi-K70)
-
 Skyward 是使用 Rust 编写的 recovery，从零开始编写。
 
 <p align="center">
@@ -184,9 +182,10 @@ target/release/skyward-pack recovery \
   --out target/skyward-nezha.img
 ```
 
-Redmi K70 Canary 镜像使用北京时间（UTC+8）命名，格式为
-`skyward-v<版本>-YYYYMMDD-HHMMSS-canary.img`，例如 `skyward-v0.3.1-20270101-093005-canary.img`。
-本地打包 K70 Canary 时，可将 `--out` 设为 `"target/$(python3 scripts/canary-image-name.py)"`。
+Redmi K70 Canary 镜像使用北京时间（UTC+8）和 GitHub Actions 构建号命名，格式为
+`skyward-v<版本>-YYYYMMDD-HHMMSS-<构建号>.img`，例如 `skyward-v0.3.1-20270101-093005-42.img`。
+本地打包 K70 Canary 时，可将 `--out` 设为
+`"target/$(CANARY_BUILD_NUMBER=42 python3 scripts/canary-image-name.py)"`，并把 `42` 换成本地构建号。
 ZIP 保留带机型代号的名称，供在线更新识别。
 
 测试和代码检查在电脑上运行；只在手机上运行的代码按照手机目标检查：
